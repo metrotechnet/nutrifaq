@@ -11,7 +11,7 @@ Repository: https://github.com/metrotechnet/nutrifaq.git
 - Browser frontend served from `templates/` and `static/`
 - Firebase hosting/deployment configuration in the repo root
 - Debug launch configuration for the API in `.vscode/launch.json`
-- Rate limiting enabled by default for local API protection
+- Conversation-based chat rate limiting
 
 ## Current project structure
 
@@ -113,7 +113,7 @@ uvicorn app:app --host 0.0.0.0 --port 8080 --reload
 ## Notes
 
 - The indexing pipeline only processes Markdown documents whose front-matter `url` (or `source_url`) contains an entry from `api/db_pipeline/url_filters.json`. Edit `include_url_substrings` to change the case-sensitive allowlist; documents without a matching URL are excluded, including from embeddings. Existing indexes must be rebuilt to apply changes. A rebuild with no matching relevant documents fails rather than publishing an old index.
-- Rate limiting is configured in `app.py` and defaults to `30 per day` and `10 per hour` by IP.
+- Chat requests to `/query` and `/query_debug` share a rolling limit of 30 per hour per conversation. Exceeding it returns HTTP 429 with `Retry-After`. There is no daily or IP-based limit, and other endpoints are not limited. Conversation IDs and counters are in memory per app process, reset on restart or a new conversation, and are not a security boundary; multiple workers need shared session storage for consistent enforcement.
 - The app is expected to run locally on port `8080`.
 - Validation history is stored exclusively in `logs/question_logs/<session-hash>.json`, relative to the project root locally or under the configured Azure/GCS prefix. Each file maps question IDs to complete records: question, answer, model, timestamp, authenticated username, session ID, votes, and comments. Comment authors are authenticated collaborators or administrators. Records without a session ID use a separate per-question file.
 - Existing `question_comments/` and `question_logs/` files in the debug knowledge base and `question_log.json` data migrate automatically on the next history read or write. Old files are removed only after successful migration; new operations never create them. Clearing history deletes session JSON files from the current and legacy locations and any obsolete shared log, including configured cloud storage and local cached files. The application log is not affected.

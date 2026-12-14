@@ -6,20 +6,17 @@ from fastapi.responses import StreamingResponse, JSONResponse
 from datetime import datetime
 import json
 import uuid
-from slowapi import Limiter
-from slowapi.util import get_remote_address
 
 from api.schemas.models import QueryRequest
 from api.services.entra_auth_service import EntraUser, require_client, require_collaborator
 from api.services.user_management_service import ROLE_ADMIN
-from api.services.sessions import get_or_create_session, is_session_rate_limited
+from api.services.sessions import get_or_create_session, record_session_request
 from api.services.logging import save_question_response, contains_medical_disclaimer
 from api.services.generated_questions_loader import load_generated_questions
 from api.services.query_chromadb import ask_question_stream, get_debug_local_kb_root_folder
 import api.services.config as config_service
 
 router = APIRouter()
-limiter = Limiter(key_func=get_remote_address)
 
 
 # Purpose: Internal helper used to keep the main workflow readable and maintainable.
@@ -112,17 +109,14 @@ def _query_agent_response(
     username: str | None = None,
 ):
     """Shared streaming response builder for /query and /query_debug."""
-    # Rate-limit enforcement disabled temporarily.
-    # if query_request.session_id and is_session_rate_limited(query_request.session_id):
-    #     return JSONResponse(
-    #         status_code=429,
-    #         content={
-    #             "error": "Rate limit exceeded",
-    #             "message": "Trop de requêtes. Veuillez patienter quelques instants."
-    #         }
-    #     )
-
     session_id, session = get_or_create_session(query_request.session_id)
+    retry_after = record_session_request(session)
+    if retry_after:
+        return JSONResponse(
+            status_code=429,
+            content={"error": "Rate limit exceeded", "message": "30 requests per hour per conversation."},
+            headers={"Retry-After": str(retry_after)},
+        )
 
     conversation_history = session['messages']
     user_message = {
@@ -239,7 +233,6 @@ def _query_agent_response(
 
 
 @router.post("/query_debug")
-# @limiter.limit("10/hour")
 async def query_agent_debug(
     request: Request,
     query_request: QueryRequest,

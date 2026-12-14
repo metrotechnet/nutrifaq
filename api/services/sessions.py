@@ -4,25 +4,31 @@ Session Management Utilities
 This module provides functions for managing conversation sessions in the Nutrifaq Agent backend.
 """
 from datetime import datetime, timedelta
+from collections import deque
+from math import ceil
+from threading import RLock
+from time import monotonic
 from typing import Dict
 import uuid
 
 # Session storage
 conversation_sessions: Dict[str, Dict] = {}
 SESSION_TIMEOUT = timedelta(hours=2)
+_session_lock = RLock()
 
 
 def clean_old_sessions():
     """
     Delete expired conversation sessions from the in-memory session store.
     """
-    now = datetime.now()
-    expired_sessions = [
-        sid for sid, session in conversation_sessions.items()
-        if now - session['last_activity'] > SESSION_TIMEOUT
-    ]
-    for sid in expired_sessions:
-        del conversation_sessions[sid]
+    with _session_lock:
+        now = datetime.now()
+        expired_sessions = [
+            sid for sid, session in conversation_sessions.items()
+            if now - session['last_activity'] > SESSION_TIMEOUT
+        ]
+        for sid in expired_sessions:
+            del conversation_sessions[sid]
 
 
 def get_or_create_session(session_id: str = None) -> tuple[str, dict]:
@@ -38,30 +44,22 @@ def get_or_create_session(session_id: str = None) -> tuple[str, dict]:
     if not session_id:
         session_id = str(uuid.uuid4())
     
-    clean_old_sessions()
-    
-    if session_id not in conversation_sessions:
-        conversation_sessions[session_id] = {
-            'messages': [],
-            'created_at': datetime.now(),
-            'last_activity': datetime.now(),
-            'links': {},  # question_id -> link list
-            'refusals': set(),  # question_ids that were refused
-        }
-    
-    session = conversation_sessions[session_id]
-    
-    # Ensure links dict exists for backward compatibility
-    if 'links' not in session:
-        session['links'] = {}
-    
-    # Ensure refusals set exists for backward compatibility
-    if 'refusals' not in session:
-        session['refusals'] = set()
-    
-    session['last_activity'] = datetime.now()
-    
-    return session_id, session
+    with _session_lock:
+        clean_old_sessions()
+        if session_id not in conversation_sessions:
+            conversation_sessions[session_id] = {
+                'messages': [],
+                'created_at': datetime.now(),
+                'last_activity': datetime.now(),
+                'links': {},
+                'refusals': set(),
+            }
+
+        session = conversation_sessions[session_id]
+        session.setdefault('links', {})
+        session.setdefault('refusals', set())
+        session['last_activity'] = datetime.now()
+        return session_id, session
 
 
 def reset_session(session_id: str = None):
@@ -74,9 +72,10 @@ def reset_session(session_id: str = None):
     Returns:
         dict: Status and message about the reset operation.
     """
-    if session_id and session_id in conversation_sessions:
-        del conversation_sessions[session_id]
-        return {"status": "success", "message": "Session reset"}
+    with _session_lock:
+        if session_id and session_id in conversation_sessions:
+            del conversation_sessions[session_id]
+            return {"status": "success", "message": "Session reset"}
     return {"status": "info", "message": "No active session to reset"}
 
 
@@ -101,31 +100,14 @@ def get_session_info(session_id: str):
     return {"exists": False}
 
 
-def is_session_rate_limited(session_id: str, max_requests_per_hour: int = 50) -> bool:
-    """
-    Check if a session has exceeded rate limit.
-    
-    Args:
-        session_id: Session ID to check
-        max_requests_per_hour: Maximum requests allowed per hour (default: 50)
-        
-    Returns:
-        True if rate limited, False otherwise
-    """
-    if not session_id or session_id not in conversation_sessions:
-        return False
-    
-    session = conversation_sessions[session_id]
-    messages = session.get('messages', [])
-    
-    # Count user messages in the last hour
-    now = datetime.now()
-    one_hour_ago = now - timedelta(hours=1)
-    
-    recent_user_messages = [
-        msg for msg in messages
-        if msg.get('role') == 'user' and 
-        datetime.fromisoformat(msg['timestamp']) > one_hour_ago
-    ]
-    
-    return len(recent_user_messages) >= max_requests_per_hour
+def record_session_request(session: dict) -> int:
+    """Record an allowed request, or return the seconds until one is allowed."""
+    with _session_lock:
+        now = monotonic()
+        requests = session.setdefault("_request_times", deque())
+        while requests and requests[0] <= now - 3600:
+            requests.popleft()
+        if len(requests) >= 30:
+            return max(1, ceil(requests[0] + 3600 - now))
+        requests.append(now)
+        return 0

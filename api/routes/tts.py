@@ -8,15 +8,12 @@ from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import Response, JSONResponse
 import openai
 import os
-from slowapi import Limiter
-from slowapi.util import get_remote_address
 from openai import OpenAI
 from api.services.entra_auth_service import require_collaborator
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(dependencies=[Depends(require_collaborator)])
-limiter = Limiter(key_func=get_remote_address)
 
 
 # Initialize OpenAI client for TTS requests.
@@ -30,7 +27,6 @@ def get_openai_client() -> OpenAI:
 
 
 @router.post("/api/tts")
-@limiter.limit("10/hour")  # Max 10 TTS requests per hour per IP (TTS is expensive)
 async def text_to_speech(
     request: Request,
     text: str = Body(..., embed=True),

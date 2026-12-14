@@ -195,6 +195,7 @@
     "warmup": "Starting application...",
     "ready": "Ready.",
     "error": "Sorry, an error occurred. Please try again in a few moments.",
+    "rateLimit": "Rate limit reached. This conversation is limited to 30 questions per hour.",
     "copy": "Copy",
     "share": "Share",
     "copied": "Copied!",

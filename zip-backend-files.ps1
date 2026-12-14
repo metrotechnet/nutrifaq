@@ -1,53 +1,10 @@
 param(
-    [string]$ZipPath = "app.zip",
-    [string]$AppName = "",
-    [string]$ResourceGroup = "",
-    [switch]$SkipAppServiceVersionUpdate
+    [string]$ZipPath = "app.zip"
 )
 
 $ErrorActionPreference = "Stop"
 
 Write-Host "== NutriFAQ zip-only packaging =="
-
-function Get-DotEnvMap {
-    param([string]$Path)
-
-    $map = @{}
-    if (-not (Test-Path -LiteralPath $Path)) {
-        return $map
-    }
-
-    foreach ($line in Get-Content -LiteralPath $Path) {
-        $trimmed = $line.Trim()
-        if ([string]::IsNullOrWhiteSpace($trimmed) -or $trimmed.StartsWith("#")) {
-            continue
-        }
-        $sep = $trimmed.IndexOf("=")
-        if ($sep -le 0) {
-            continue
-        }
-        $key = $trimmed.Substring(0, $sep).Trim()
-        $value = $trimmed.Substring($sep + 1)
-        if ($key) {
-            $map[$key] = $value
-        }
-    }
-    return $map
-}
-
-function Resolve-AppNameFromBackendUrl {
-    param([string]$BackendUrl)
-
-    if ([string]::IsNullOrWhiteSpace($BackendUrl)) {
-        return ""
-    }
-    try {
-        $uri = [Uri]$BackendUrl
-    } catch {
-        return ""
-    }
-    return ($uri.Host -replace "\.azurewebsites\.net$", "")
-}
 
 $projectRoot = $PSScriptRoot
 $zipBaseName = [System.IO.Path]::GetFileNameWithoutExtension($ZipPath)
@@ -135,37 +92,3 @@ if (-not ($zipEntries -contains "startup.sh")) {
 }
 
 Write-Host "Zip complete: $zipArtifact"
-
-if (-not $SkipAppServiceVersionUpdate) {
-    if (-not (Get-Command az -ErrorAction SilentlyContinue)) {
-        throw "Azure CLI (az) is required to update APP_VERSION on App Service."
-    }
-
-    if ([string]::IsNullOrWhiteSpace($AppName)) {
-        $dotEnvMap = Get-DotEnvMap -Path (Join-Path $projectRoot ".env")
-        $AppName = Resolve-AppNameFromBackendUrl -BackendUrl ([string]$dotEnvMap["BACKEND_URL"])
-    }
-
-    if ([string]::IsNullOrWhiteSpace($AppName)) {
-        throw "Unable to resolve App Service name. Pass -AppName explicitly or set BACKEND_URL in .env."
-    }
-
-    if ([string]::IsNullOrWhiteSpace($ResourceGroup)) {
-        $ResourceGroup = az webapp list --query "[?name=='$AppName'].resourceGroup | [0]" -o tsv --only-show-errors
-    }
-    if ([string]::IsNullOrWhiteSpace($ResourceGroup)) {
-        throw "Unable to resolve resource group for app '$AppName'. Pass -ResourceGroup explicitly."
-    }
-
-    Write-Host "Updating App Service APP_VERSION to '$packageVersion' (app='$AppName', rg='$ResourceGroup')..."
-    az webapp config appsettings set `
-        --resource-group $ResourceGroup `
-        --name $AppName `
-        --settings "APP_VERSION=$packageVersion" `
-        --only-show-errors | Out-Null
-
-    if ($LASTEXITCODE -ne 0) {
-        throw "Failed to update APP_VERSION on App Service."
-    }
-    Write-Host "App Service APP_VERSION updated."
-}

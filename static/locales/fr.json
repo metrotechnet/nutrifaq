@@ -195,6 +195,7 @@
     "warmup": "Démarrage de l'application...",
     "ready": "Prêt.",
     "error": "Désolé, une erreur est survenue. Réessayez dans quelques instants.",
+    "rateLimit": "Limite de requêtes atteinte. Cette conversation est limitée à 30 questions par heure.",
     "copy": "Copier",
     "share": "Partager",
     "copied": "Copié !",

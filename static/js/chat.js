@@ -1023,13 +1023,9 @@ async function handleStreamingResponse(question, contentDiv, actionsDiv) {
     // console.log('[Frontend][query] response status:', response.status, response.statusText);
 
     if (!response.ok) {
-        // if (response.status === 429) {
-        //     const lang = getCurrentLanguage();
-        //     const rateLimitMsg = lang === 'fr' 
-        //         ? 'Limite de requêtes atteinte. Vous avez dépassé le nombre maximum de questions autorisées (10 par heure). Veuillez réessayer plus tard.'
-        //         : 'Rate limit reached. You have exceeded the maximum number of allowed questions (10 per hour). Please try again later.';
-        //     throw new Error(rateLimitMsg);
-        // }
+        if (response.status === 429) {
+            throw new Error(tr('messages.rateLimit', 'Rate limit reached. This conversation is limited to 30 questions per hour.'));
+        }
         throw new Error(`HTTP error! status: ${response.status}`);
     }
 
