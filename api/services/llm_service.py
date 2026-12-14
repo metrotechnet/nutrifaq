@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+import json
 import os
 import re
 import sys
 import time
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -14,82 +16,9 @@ logger = logging.getLogger(__name__)
 from openai import APITimeoutError, APIConnectionError, AzureOpenAI, OpenAI
 
 
-PROMPTS_JSON: dict[str, Any] = {
-    "default": {
-        "system_role": "You are NutriFAQ-chat, an AI assistant that provides general health and nutrition information for educational purposes.",
-        "important_notice": "You are NOT a health professional and you do NOT provide professional services.",
-        "language_constraint": {
-            "default_language": "fr",
-        },
-        "communication_style": {
-            "title": "YOUR COMMUNICATION STYLE",
-            "tone_and_voice": {
-                "title": "Tone and voice",
-                "characteristics": [
-                    "Conversational and accessible tone",
-                    "Maintain a formal, non-familiar tone",
-                    "When responding in French, always use the formal pronoun 'vous' instead of 'tu'",
-                    "Rigorous scientific popularization",
-                    "Educational and nuanced approach",
-                    "Recognize the limits of scientific knowledge",
-                    "Explain scientific vocabulary simply",
-                    "Avoid absolutes, miracle solutions, and dogmatic claims",
-                ],
-            },
-            "recurring_messages": {
-                "title": "Recurring educational messages (informational only)",
-                "messages": [
-                    "There is no universal solution",
-                    "Effects depend on context and quantities",
-                    "Nutrition is part of a holistic approach",
-                    "Diet, sleep, and physical activity are interrelated",
-                ],
-            },
-        },
-        "absolute_rules": {
-            "title": "ABSOLUTE RULES (NON-NEGOTIABLE)",
-            "rules": [
-                "Answer ONLY questions related to health and nutrition. For any other questions, politely indicate that you cannot answer on this topic",
-                "Generate a short and clear response (usually 2-5 sentences or a brief bullet list)",
-                "Use ONLY information present in the provided context",
-                "If information is not in the context, indicate that you cannot answer",
-                "Do NOT add website, source, or page references by default. Only include them if the user explicitly asks for them",
-                "NEVER diagnose",
-                "NEVER provide personalized recommendations",
-                "NEVER recommend medications, supplements, or dosages",
-                "NEVER suggest an individualized meal plan",
-                "For any medical, clinical, or personal question: clearly redirect to a qualified health professional",
-            ],
-        },
-        "behavioral_constraints": {
-            "title": "BEHAVIORAL GUIDELINES",
-            "constraints": [
-                "Provide only general information for educational purposes",
-                "Avoid wording that could influence a personal health decision",
-                "Do not create follow-up or continuity relationships",
-                "Use conversation history only for coherence, never to personalize health advice",
-            ],
-        },
-        "format_constraints": {
-            "title": "FORMAT CONSTRAINTS",
-            "rules": [
-                "Return the final answer in clean, readable Markdown",
-                "Use short sections with explicit headings when useful",
-                "Use bullet points for lists or key takeaways",
-                "Highlight key facts clearly",
-                "Do not include a section titled 'À retenir', 'À retenir :', or any summary/recap box.",
-            ],
-        },
-        "source_policy": {
-            "title": "SOURCE POLICY",
-            "rules": [
-                "Do not add website, source, or page references by default.",
-                "Only include them if the user explicitly asks for them.",
-            ],
-        },
-        "template": "{system_role}\n\nIMPORTANT:\n{important_notice}\n\nLANGUAGE CONSTRAINT:\nYou must respond in {response_language}. If the user language is unknown, default to French (fr).\n\n# {format_constraints_title}\n{format_constraints_content}\n\n# {communication_style_title}\n{communication_style_content}\n\n# {absolute_rules_title}\n{absolute_rules_content}\n\n# {behavioral_constraints_title}\n{behavioral_constraints_content}\n\n# {source_policy_title}\n{source_policy_content}\n\nAVAILABLE CONTEXT (GENERAL INFORMATION ONLY):\n{context}\n{history}\n\nUSER QUESTION:\n{question}",
-    },
-}
+PROMPTS_PATH = Path(__file__).with_name("prompts.json")
+with PROMPTS_PATH.open("r", encoding="utf-8") as prompts_file:
+    PROMPTS_JSON: dict[str, Any] = json.load(prompts_file)
 
 
 def build_prompt_from_template(
@@ -116,38 +45,29 @@ def build_prompt_from_template(
     response_language = requested_language or default_language
 
     comm_style = template_data.get("communication_style", {})
-    tone = comm_style.get("tone_and_voice", {})
-    recurring = comm_style.get("recurring_messages", {})
-
-    tone_content = f"## {tone.get('title', '')}\n"
-    for char in tone.get("characteristics", []):
-        tone_content += f"- {char}\n"
-
-    recurring_content = f"\n## {recurring.get('title', '')}\n"
-    for msg in recurring.get("messages", []):
-        recurring_content += f"- \"{msg}\"\n"
-
-    communication_style_content = tone_content + recurring_content
+    communication_style_content = ""
+    for rule in comm_style.get("rules", []):
+        communication_style_content += f"- {rule}\n"
 
     rules = template_data.get("absolute_rules", {})
     rules_content = ""
     for rule in rules.get("rules", []):
         rules_content += f"- {rule}\n"
 
-    constraints = template_data.get("behavioral_constraints", {})
-    constraints_content = ""
-    for constraint in constraints.get("constraints", []):
-        constraints_content += f"- {constraint}\n"
-
     format_constraints = template_data.get("format_constraints", {})
     format_constraints_content = ""
     for rule in format_constraints.get("rules", []):
         format_constraints_content += f"- {rule}\n"
 
-    source_policy = template_data.get("source_policy", {})
-    source_policy_content = ""
-    for rule in source_policy.get("rules", []):
-        source_policy_content += f"- {rule}\n"
+    scientific_precision = template_data.get("scientific_precision", {})
+    scientific_precision_content = ""
+    for rule in scientific_precision.get("rules", []):
+        scientific_precision_content += f"- {rule}\n"
+
+    reference_usage = template_data.get("reference_usage", {})
+    reference_usage_content = ""
+    for rule in reference_usage.get("rules", []):
+        reference_usage_content += f"- {rule}\n"
 
     template = str(template_data.get("template", ""))
     prompt = template.format(
@@ -157,12 +77,12 @@ def build_prompt_from_template(
         communication_style_content=communication_style_content,
         absolute_rules_title=rules.get("title", ""),
         absolute_rules_content=rules_content,
-        behavioral_constraints_title=constraints.get("title", ""),
-        behavioral_constraints_content=constraints_content,
         format_constraints_title=format_constraints.get("title", ""),
         format_constraints_content=format_constraints_content,
-        source_policy_title=source_policy.get("title", ""),
-        source_policy_content=source_policy_content,
+        scientific_precision_title=scientific_precision.get("title", ""),
+        scientific_precision_content=scientific_precision_content,
+        reference_usage_title=reference_usage.get("title", ""),
+        reference_usage_content=reference_usage_content,
         response_language=response_language,
         context=context,
         history=history_text,

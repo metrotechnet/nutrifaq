@@ -5,6 +5,7 @@ This module provides functions for logging questions, responses, comments, and l
 """
 from pathlib import Path
 from datetime import datetime
+import hashlib
 import json
 import logging
 import logging.handlers
@@ -12,7 +13,7 @@ import os
 import queue
 import threading
 
-from api.services.blob_storage_service import has_blob_storage_config, upload_file_to_blob
+from api.services.blob_storage_service import get_container_client, has_blob_storage_config, upload_file_to_blob
 
 logger = logging.getLogger(__name__)
 
@@ -257,15 +258,17 @@ def contains_medical_disclaimer(response_text):
     return False
 
 
-def save_question_response(question_id, question, response, model_used=None):
+def save_question_response(question_id, question, response, model_used=None, session_id=None, username=None):
     """
-    Save a question and its response to GCS.
+    Save the complete question record in its session history file.
 
     Args:
         question_id (str): The unique ID of the question.
         question (str): The question text.
         response (str): The agent's response.
         model_used (str | None): The LLM model used to generate the answer.
+        session_id (str | None): The conversation session ID.
+        username (str | None): The authenticated user's name.
     """
     entry = {
         "question_id": question_id,
@@ -275,104 +278,211 @@ def save_question_response(question_id, question, response, model_used=None):
         "timestamp": datetime.now().isoformat(),
         "comments": []
     }
+    if session_id:
+        entry["session_id"] = session_id
+    if username:
+        entry["username"] = username
     with question_log_lock:
-        data = _download_log_from_gcs()
-        data.append(entry)
-        _upload_log_to_gcs(data)
+        _migrate_legacy_log()
+        session_key = _comment_session_key(entry)
+        entries = _read_session_comments(session_key)
+        entries[question_id] = entry
+        _write_session_comments(session_key, entries)
 
 
 def reset_question_log():
-    """Reset the persisted question log for the current user session."""
-    empty_data = []
+    """Delete all session history files and the obsolete shared log."""
     with question_log_lock:
-        _upload_log_to_gcs(empty_data)
-    return empty_data
+        names = set()
+        for folder in ("logs/question_logs", "question_logs", "question_comments"):
+            names.update(_session_file_names(folder))
+            if not os.getenv("K_SERVICE"):
+                names.update(
+                    f"{folder}/{path.name}"
+                    for path in _local_history_path(folder).glob("*.json")
+                )
+        for name in sorted(names):
+            _delete_history_file(name)
+        _delete_history_file(GCS_LOG_BLOB_NAME)
+    return []
 
 
-def _upload_log_to_gcs(data):
-    """Upload question log data to GCS bucket (server) or local file (local dev)."""
+def _gcs_history_location():
+    from google.cloud import storage
+
+    gcs_path = os.getenv("GCS_BUCKET_NAME", "").strip()
+    if not gcs_path:
+        raise RuntimeError("GCS_BUCKET_NAME is required to store session history.")
+    parts = gcs_path.split("/", 1)
+    prefix = parts[1].strip("/") + "/" if len(parts) > 1 and parts[1].strip("/") else ""
+    return storage.Client().bucket(parts[0]), prefix
+
+
+def _history_blob(name):
+    if os.getenv("K_SERVICE"):
+        bucket, prefix = _gcs_history_location()
+        return bucket.blob(prefix + name)
+    if _azure_sync_is_enabled() and has_blob_storage_config():
+        return get_container_client(_config_blob_container_name()).get_blob_client(_build_blob_path(name))
+    return None
+
+
+def _local_history_path(name):
+    root = REPO_ROOT if name.startswith("logs/") else QUESTION_LOG_PATH.parent
+    return root / name
+
+
+def _read_history_file(name):
+    blob = _history_blob(name)
+    if blob is not None and blob.exists():
+        payload = blob.download_as_text() if os.getenv("K_SERVICE") else blob.download_blob().readall()
+    else:
+        if blob is not None and (name != GCS_LOG_BLOB_NAME or os.getenv("K_SERVICE")):
+            return None
+        path = _local_history_path(name)
+        if not path.exists():
+            return None
+        payload = path.read_text(encoding="utf-8")
+    data = json.loads(payload)
+    expected_type = list if name == GCS_LOG_BLOB_NAME else dict
+    if not isinstance(data, expected_type):
+        raise ValueError(f"Invalid history format in {name}: expected {expected_type.__name__}.")
+    return data
+
+
+def _delete_history_file(name):
+    blob = _history_blob(name)
+    if blob is not None and blob.exists():
+        if os.getenv("K_SERVICE"):
+            blob.delete()
+        else:
+            blob.delete_blob()
     if not os.getenv("K_SERVICE"):
-        QUESTION_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with open(QUESTION_LOG_PATH, 'w', encoding='utf-8') as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-        _sync_local_file_to_azure(QUESTION_LOG_PATH, "question_log.json")
+        _local_history_path(name).unlink(missing_ok=True)
+
+
+def _session_file_names(folder="logs/question_logs"):
+    if os.getenv("K_SERVICE"):
+        bucket, prefix = _gcs_history_location()
+        prefix += f"{folder}/"
+        names = (blob.name for blob in bucket.list_blobs(prefix=prefix))
+    elif _azure_sync_is_enabled() and has_blob_storage_config():
+        prefix = _build_blob_path(f"{folder}/")
+        container = get_container_client(_config_blob_container_name())
+        names = (blob.name for blob in container.list_blobs(name_starts_with=prefix))
+    else:
+        return [
+            f"{folder}/{path.name}"
+            for path in _local_history_path(folder).glob("*.json")
+        ]
+    return [
+        f"{folder}/" + name[len(prefix):]
+        for name in names
+        if name.startswith(prefix) and "/" not in name[len(prefix):] and name.endswith(".json")
+    ]
+
+
+def _comment_session_key(entry):
+    return str(entry.get("session_id") or f"legacy:{entry['question_id']}")
+
+
+def _comment_file_name(session_key):
+    digest = hashlib.sha256(session_key.encode("utf-8")).hexdigest()
+    return f"logs/question_logs/{digest}.json"
+
+
+def _read_session_comments(session_key):
+    entries = _read_history_file(_comment_file_name(session_key))
+    return entries if entries is not None else {}
+
+
+def _write_session_comments(session_key, comments):
+    _write_history_file(_comment_file_name(session_key), comments)
+
+
+def _write_history_file(blob_name, records):
+    payload = json.dumps(records, ensure_ascii=False, indent=2)
+    blob = _history_blob(blob_name)
+    if os.getenv("K_SERVICE"):
+        blob.upload_from_string(payload, content_type="application/json")
         return
-    try:
-        from google.cloud import storage
-        gcs_path = os.getenv("GCS_BUCKET_NAME")
-        if not gcs_path:
-            logger.warning("[GCS Upload] GCS_BUCKET_NAME not set, skipping upload")
-            return
-        # Support "bucket/prefix" format in GCS_BUCKET_NAME
-        parts = gcs_path.strip().split("/", 1)
-        bucket_name = parts[0]
-        prefix = parts[1] + "/" if len(parts) > 1 else ""
-        blob_path = f"{prefix}{GCS_LOG_BLOB_NAME}"
-        logger.info("[GCS Upload] Uploading to gs://%s/%s (%s entries)", bucket_name, blob_path, len(data))
-        client = storage.Client()
-        bucket = client.bucket(bucket_name)
-        blob = bucket.blob(blob_path)
-        blob.upload_from_string(
-            json.dumps(data, ensure_ascii=False, indent=2),
-            content_type="application/json"
-        )
-        logger.info("[GCS Upload] Success")
-    except Exception as e:
-        import logging as std_logging
-        std_logging.getLogger(__name__).error(f"Failed to upload log to GCS: {e}")
+    path = _local_history_path(blob_name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(payload, encoding="utf-8")
+    if blob is not None:
+        blob.upload_blob(payload, overwrite=True)
 
 
-def _download_log_from_gcs():
-    """Download question log from GCS bucket (server) or local file (local dev)."""
-    if not os.getenv("K_SERVICE"):
-        try:
-            if QUESTION_LOG_PATH.exists():
-                with open(QUESTION_LOG_PATH, 'r', encoding='utf-8') as f:
-                    return json.load(f)
-        except Exception:
-            pass
-        return []
-    try:
-        from google.cloud import storage
-        gcs_path = os.getenv("GCS_BUCKET_NAME")
-        if not gcs_path:
-            logger.warning("[GCS Download] GCS_BUCKET_NAME not set")
-            return []
-        parts = gcs_path.strip().split("/", 1)
-        bucket_name = parts[0]
-        prefix = parts[1] + "/" if len(parts) > 1 else ""
-        blob_path = f"{prefix}{GCS_LOG_BLOB_NAME}"
-        logger.info("[GCS Download] Downloading gs://%s/%s", bucket_name, blob_path)
-        client = storage.Client()
-        bucket = client.bucket(bucket_name)
-        blob = bucket.blob(blob_path)
-        if not blob.exists():
-            logger.warning("[GCS Download] Blob not found")
-            return []
-        data = json.loads(blob.download_as_text())
-        logger.info("[GCS Download] Success (%s entries)", len(data))
-        return data
-    except Exception as e:
-        import logging as std_logging
-        std_logging.getLogger(__name__).error(f"Failed to download log from GCS: {e}")
-        return []
+def _migrate_history_folder():
+    for folder in ("question_comments", "question_logs"):
+        for old_name in _session_file_names(folder):
+            new_name = "logs/question_logs/" + old_name.rsplit("/", 1)[1]
+            records = _read_history_file(old_name)
+            existing = _read_history_file(new_name)
+            if existing is not None:
+                records = {**records, **existing}
+            _write_history_file(new_name, records)
+            _delete_history_file(old_name)
 
 
-def add_comment_to_question(question_id, comment):
-    """
-    Add a comment to a question by its identifier.
-    """
+def _migrate_legacy_log():
+    _migrate_history_folder()
+    legacy_entries = _read_history_file(GCS_LOG_BLOB_NAME)
+    if legacy_entries is None:
+        return
+    if not os.getenv("K_SERVICE") and QUESTION_LOG_PATH.exists():
+        local_entries = json.loads(QUESTION_LOG_PATH.read_text(encoding="utf-8"))
+        if not isinstance(local_entries, list):
+            raise ValueError("Invalid history format in local question_log.json: expected list.")
+        legacy_entries = list({
+            entry["question_id"]: entry for entry in [*legacy_entries, *local_entries]
+        }.values())
+    sessions = {}
+    for entry in legacy_entries:
+        session_key = _comment_session_key(entry)
+        if session_key not in sessions:
+            sessions[session_key] = _read_session_comments(session_key)
+        existing = sessions[session_key].get(entry["question_id"])
+        if isinstance(existing, dict):
+            entry = {**entry, **existing}
+        elif isinstance(existing, list):
+            entry = {**entry, "comments": existing}
+        sessions[session_key][entry["question_id"]] = entry
+    for session_key, entries in sessions.items():
+        _write_session_comments(session_key, entries)
+    _delete_history_file(GCS_LOG_BLOB_NAME)
+
+
+def _load_session_history():
+    _migrate_legacy_log()
+    return {name: _read_history_file(name) for name in _session_file_names()}
+
+
+def get_question_log_with_comments():
+    """Return complete conversation records from session history files."""
     with question_log_lock:
-        data = _download_log_from_gcs()
-        if not data:
-            return False
-        for entry in data:
-            if entry.get("question_id") == question_id:
+        entries = []
+        for records in _load_session_history().values():
+            for entry in records.values():
+                if isinstance(entry, dict):
+                    entries.append(entry)
+                else:
+                    logger.warning("Legacy comments have no associated question record; leaving them unchanged.")
+        return sorted(entries, key=lambda entry: entry.get("timestamp", ""))
+
+
+def add_comment_to_question(question_id, comment, username):
+    """Save a comment in the question's session-specific file."""
+    with question_log_lock:
+        for records in _load_session_history().values():
+            entry = records.get(question_id)
+            if isinstance(entry, dict):
                 entry["comments"] = [{
                     "comment": comment,
+                    "username": username,
                     "timestamp": datetime.now().isoformat()
                 }]
-                _upload_log_to_gcs(data)
+                _write_session_comments(_comment_session_key(entry), records)
                 return True
         return False
 
@@ -380,15 +490,16 @@ def add_comment_to_question(question_id, comment):
 def add_like_to_question(question_id: str, like: bool):
     """Add or update a like/dislike vote for a question. Replaces any previous vote."""
     with question_log_lock:
-        data = _download_log_from_gcs()
-        if not data:
+        sessions = _load_session_history()
+        if not sessions:
             return {"status": "error", "message": "Log not found"}
-        for entry in data:
-            if entry.get("question_id") == question_id:
+        for records in sessions.values():
+            entry = records.get(question_id)
+            if isinstance(entry, dict):
                 entry["likes"] = {
                     "like": like,
                     "timestamp": datetime.now().isoformat()
                 }
-                _upload_log_to_gcs(data)
+                _write_session_comments(_comment_session_key(entry), records)
                 return {"status": "success", "message": "Vote recorded"}
         return {"status": "error", "message": "Question ID not found"}

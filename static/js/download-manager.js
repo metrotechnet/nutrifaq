@@ -7,7 +7,65 @@
     const MODEL_STORAGE_KEY = "nutrifaq_selected_model";
     const LOGS_TAB_QUESTIONS = "questions";
     const LOGS_TAB_PUBLISH = "publish";
+    const USER_PROFILE_KEY = "nutrifaq_user_profile";
     let activePublishLogsTab = LOGS_TAB_PUBLISH;
+    let isJsonExportInFlight = false;
+    let currentUserRole = "";
+    let confirmedAdminToken = "";
+    let initializedAdminToken = "";
+
+    function getStoredUserRole() {
+        try {
+            const rawProfile = JSON.parse(localStorage.getItem(USER_PROFILE_KEY) || "{}");
+            return String(rawProfile.role || "").trim().toLowerCase();
+        } catch (_) {
+            return "";
+        }
+    }
+
+    function isCollaborator() {
+        return currentUserRole === "collaborator";
+    }
+
+    function applyCollaboratorRestrictions() {
+        const collaborator = isCollaborator();
+        const instructionsLink = document.getElementById("instructions-link");
+        const downloadLink = document.getElementById("download-link");
+        const validateLink = document.getElementById("validate-link");
+        const instructionsSection = document.getElementById("instructions-section");
+        const downloadSection = document.getElementById("download-section");
+        const publishSection = document.getElementById("publish-section");
+        const suggestedQuestionsPanel = document.getElementById("suggested-questions-panel");
+        const suggestedPanelToggle = document.getElementById("toggle-suggested-panel-btn");
+        const mainPane = document.querySelector(".main-pane");
+
+        if (mainPane) {
+            mainPane.classList.toggle("collaborator-mode", collaborator);
+        }
+
+        [instructionsLink, downloadLink, validateLink].forEach((link) => {
+            if (link) {
+                link.hidden = collaborator;
+            }
+        });
+        [instructionsSection, downloadSection, publishSection].forEach((section) => {
+            if (section) {
+                section.hidden = collaborator;
+                if (collaborator) {
+                    section.style.display = "none";
+                }
+            }
+        });
+
+        if (suggestedQuestionsPanel) {
+            suggestedQuestionsPanel.hidden = collaborator;
+            suggestedQuestionsPanel.style.display = collaborator ? "none" : "";
+        }
+        if (suggestedPanelToggle) {
+            suggestedPanelToggle.hidden = collaborator;
+            suggestedPanelToggle.style.display = collaborator ? "none" : "";
+        }
+    }
 
     // Purpose: Implements a focused frontend behavior used by this module.
     // Inputs/Outputs: Uses the function parameters and returns the value expected by its callers.
@@ -98,6 +156,7 @@
         publishRefreshLogs: document.getElementById("publish-refresh-logs"),
         publishResetLogs: document.getElementById("publish-reset-logs"),
         publishExportLogs: document.getElementById("publish-export-logs"),
+        publishExportJsonLogs: document.getElementById("publish-export-json-logs"),
         publishScheduleRecurrence: document.getElementById("publish-schedule-recurrence"),
         publishScheduleDate: document.getElementById("publish-schedule-date"),
         publishScheduleTime: document.getElementById("publish-schedule-time"),
@@ -132,6 +191,7 @@
         els.publishRefreshLogs = document.getElementById("publish-refresh-logs");
         els.publishResetLogs = document.getElementById("publish-reset-logs");
         els.publishExportLogs = document.getElementById("publish-export-logs");
+        els.publishExportJsonLogs = document.getElementById("publish-export-json-logs");
         els.publishScheduleRecurrence = document.getElementById("publish-schedule-recurrence");
         els.publishScheduleDate = document.getElementById("publish-schedule-date");
         els.publishScheduleTime = document.getElementById("publish-schedule-time");
@@ -324,8 +384,17 @@
             exportBtn.id = "publish-export-logs";
             exportBtn.type = "button";
             exportBtn.className = "dm-btn primary publish-export-logs-btn";
-            exportBtn.textContent = tr("publish.logs.export", "Export");
+            exportBtn.textContent = tr("publish.logs.export", "Export PDF");
             headerActions.appendChild(exportBtn);
+        }
+
+        if (!headerActions.querySelector("#publish-export-json-logs")) {
+            const exportJsonBtn = document.createElement("button");
+            exportJsonBtn.id = "publish-export-json-logs";
+            exportJsonBtn.type = "button";
+            exportJsonBtn.className = "dm-btn primary publish-export-logs-btn";
+            exportJsonBtn.textContent = tr("publish.logs.exportJson", "Export JSON");
+            headerActions.appendChild(exportJsonBtn);
         }
 
         if (!logsCard.querySelector("#publish-logs-tabs")) {
@@ -346,11 +415,16 @@
     // Purpose: Updates UI or local state so downstream interactions stay consistent.
     // Inputs/Outputs: Uses the function parameters and returns the value expected by its callers.
     function updateLogsActionsVisibility() {
+        const isQuestionsTab = activePublishLogsTab === LOGS_TAB_QUESTIONS;
         if (els.publishResetLogs) {
-            const isQuestionsTab = activePublishLogsTab === LOGS_TAB_QUESTIONS;
             els.publishResetLogs.style.display = "inline-flex";
             els.publishResetLogs.disabled = !isQuestionsTab;
             els.publishResetLogs.setAttribute("aria-disabled", String(!isQuestionsTab));
+        }
+        if (els.publishExportJsonLogs) {
+            const disabled = !isQuestionsTab || isJsonExportInFlight;
+            els.publishExportJsonLogs.disabled = disabled;
+            els.publishExportJsonLogs.setAttribute("aria-disabled", String(disabled));
         }
     }
 
@@ -449,7 +523,10 @@
         }
 
         if (els.publishExportLogs) {
-            els.publishExportLogs.textContent = tr("publish.logs.export", "Export");
+            els.publishExportLogs.textContent = tr("publish.logs.export", "Export PDF");
+        }
+        if (els.publishExportJsonLogs) {
+            els.publishExportJsonLogs.textContent = tr("publish.logs.exportJson", "Export JSON");
         }
 
         if (els.publishResetLogs) {
@@ -1338,16 +1415,54 @@
         }
     }
 
+    async function exportQuestionLogsToJson() {
+        if (activePublishLogsTab !== LOGS_TAB_QUESTIONS || isJsonExportInFlight) {
+            return;
+        }
+        isJsonExportInFlight = true;
+        updateLogsActionsVisibility();
+        try {
+            setPublishStatus(tr("publish.logs.jsonExportInProgress", "Preparing JSON..."), false);
+            const entries = await fetchJson(`${BACKEND_URL}/api/download_log`, {
+                headers: { ...authHeaders() }
+            });
+            if (!Array.isArray(entries)) {
+                throw new Error(tr("publish.logs.jsonExportInvalidData", "Invalid conversation history response."));
+            }
+            const blob = new Blob([JSON.stringify(entries, null, 2)], { type: "application/json;charset=utf-8" });
+            const objectUrl = URL.createObjectURL(blob);
+            const anchor = document.createElement("a");
+            try {
+                anchor.href = objectUrl;
+                anchor.download = "question_logs.json";
+                document.body.appendChild(anchor);
+                anchor.click();
+            } finally {
+                anchor.remove();
+                URL.revokeObjectURL(objectUrl);
+            }
+            setPublishStatus(tr("publish.logs.jsonExportDone", "JSON downloaded."), false);
+        } catch (error) {
+            setPublishStatus(tr("publish.logs.jsonExportFailedWithError", "JSON export failed: {error}", {
+                error: error.message
+            }), true);
+        } finally {
+            isJsonExportInFlight = false;
+            updateLogsActionsVisibility();
+        }
+    }
+
     // Purpose: Attaches event listeners and links UI controls to their handlers.
     // Inputs/Outputs: Uses the function parameters and returns the value expected by its callers.
     function bindPublishExportButton() {
-        if (!els.publishExportLogs || els.publishExportLogs.dataset.bound === "1") {
-            return;
+        if (els.publishExportLogs && els.publishExportLogs.dataset.bound !== "1") {
+            els.publishExportLogs.dataset.bound = "1";
+            els.publishExportLogs.addEventListener("click", exportPublishLogsToPdf);
         }
-        els.publishExportLogs.dataset.bound = "1";
-        els.publishExportLogs.addEventListener("click", async () => {
-            await exportPublishLogsToPdf();
-        });
+        if (els.publishExportJsonLogs && els.publishExportJsonLogs.dataset.bound !== "1") {
+            els.publishExportJsonLogs.dataset.bound = "1";
+            els.publishExportJsonLogs.addEventListener("click", exportQuestionLogsToJson);
+        }
     }
 
     // Purpose: Implements a focused frontend behavior used by this module.
@@ -1454,7 +1569,8 @@
                     <div class="publish-logs-actions">
                         <button id="publish-refresh-logs" class="dm-btn secondary publish-refresh-logs-btn" type="button">${escapeHtml(tr("publish.logs.refresh", "Refresh"))}</button>
                         <button id="publish-reset-logs" class="dm-btn secondary publish-reset-logs-btn" type="button">${escapeHtml(tr("publish.logs.reset", "Reinit"))}</button>
-                        <button id="publish-export-logs" class="dm-btn primary publish-export-logs-btn" type="button">${escapeHtml(tr("publish.logs.export", "Export"))}</button>
+                        <button id="publish-export-logs" class="dm-btn primary publish-export-logs-btn" type="button">${escapeHtml(tr("publish.logs.export", "Export PDF"))}</button>
+                        <button id="publish-export-json-logs" class="dm-btn primary publish-export-logs-btn" type="button">${escapeHtml(tr("publish.logs.exportJson", "Export JSON"))}</button>
                     </div>
                 </div>
                 <div id="publish-logs-tabs" class="publish-logs-tabs">
@@ -1927,6 +2043,10 @@
     // Purpose: Implements a focused frontend behavior used by this module.
     // Inputs/Outputs: Uses the function parameters and returns the value expected by its callers.
     function activateInstructionsView() {
+        if (isCollaborator()) {
+            activateTesterView();
+            return;
+        }
         const panel = document.getElementById("download-manager-panel");
         const chatContainer = document.getElementById("chat-container");
         const chatMainLayout = document.getElementById("chat-main-layout");
@@ -1992,6 +2112,10 @@
     // Purpose: Implements a focused frontend behavior used by this module.
     // Inputs/Outputs: Uses the function parameters and returns the value expected by its callers.
     function activateDownloadView() {
+        if (isCollaborator()) {
+            activateTesterView();
+            return;
+        }
         const panel = document.getElementById("download-manager-panel");
         const chatContainer = document.getElementById("chat-container");
         const chatInputArea = document.getElementById("chat-input-area");
@@ -2071,6 +2195,10 @@
     // Purpose: Implements a focused frontend behavior used by this module.
     // Inputs/Outputs: Uses the function parameters and returns the value expected by its callers.
     function activatePublishView() {
+        if (isCollaborator()) {
+            activateTesterView();
+            return;
+        }
         const panel = document.getElementById("download-manager-panel");
         const chatContainer = document.getElementById("chat-container");
         const chatInputArea = document.getElementById("chat-input-area");
@@ -2146,6 +2274,11 @@
         if (!button || !mainPane) {
             return;
         }
+        if (isCollaborator()) {
+            button.hidden = true;
+            button.style.display = "none";
+            return;
+        }
 
         const isCollapsed = mainPane.classList.contains("suggested-panel-collapsed");
         button.setAttribute("aria-label", isCollapsed ? "Afficher la liste des questions" : "Masquer la liste des questions");
@@ -2210,6 +2343,18 @@
         }
         if (publishSection) {
             publishSection.style.display = "none";
+        }
+        const suggestedQuestionsPanel = document.getElementById("suggested-questions-panel");
+        const suggestedPanelToggle = document.getElementById("toggle-suggested-panel-btn");
+        if (isCollaborator()) {
+            if (suggestedQuestionsPanel) {
+                suggestedQuestionsPanel.hidden = true;
+                suggestedQuestionsPanel.style.display = "none";
+            }
+            if (suggestedPanelToggle) {
+                suggestedPanelToggle.hidden = true;
+                suggestedPanelToggle.style.display = "none";
+            }
         }
         if (chatContainer) {
             chatContainer.classList.remove("download-mode");
@@ -2361,16 +2506,50 @@
             const token = (event.detail && event.detail.token) || "";
             if (token) {
                 localStorage.setItem(TOKEN_KEY, token);
-                startWorkflowEventsStream().catch(() => {
-                    // Ignore transient startup failures.
-                });
+            } else {
+                localStorage.removeItem(TOKEN_KEY);
             }
+            if (!token || token !== confirmedAdminToken) {
+                confirmedAdminToken = "";
+                initializedAdminToken = "";
+                stopWorkflowEventsStream();
+            }
+        });
+        window.addEventListener("nutrifaq:user-role-updated", (event) => {
+            const wasCollaborator = isCollaborator();
+            const role = String(event.detail && event.detail.role || "").trim().toLowerCase();
+            const roleToken = event.detail && event.detail.token || "";
+            if (roleToken && roleToken !== getToken()) {
+                return;
+            }
+            currentUserRole = role || getStoredUserRole();
+            confirmedAdminToken = role === "admin" && roleToken ? roleToken : "";
+            applyCollaboratorRestrictions();
+            if (isCollaborator() && !wasCollaborator) {
+                activateTesterView();
+            }
+            if (!confirmedAdminToken) {
+                initializedAdminToken = "";
+                stopWorkflowEventsStream();
+                return;
+            }
+            if (initializedAdminToken !== confirmedAdminToken) {
+                initializedAdminToken = confirmedAdminToken;
+                restorePublishUiFromServer();
+                loadFiles();
+                resumeIndexingIfRunning();
+            }
+            startWorkflowEventsStream();
         });
     }
 
     // Purpose: Initializes module behavior and wires startup dependencies.
     // Inputs/Outputs: Uses the function parameters and returns the value expected by its callers.
     function initializeLandingView() {
+        if (isCollaborator()) {
+            activateTesterView();
+            return;
+        }
         const hasAnyExplicitView = window.location.hash && window.location.hash !== "#";
         if (hasAnyExplicitView) {
             return;
@@ -2467,12 +2646,13 @@
         const rows = entries.slice().reverse().map((entry) => {
             const details = entry && typeof entry.details === "object" ? entry.details : {}; const resultDetails = entry && typeof entry.result === "object" ? entry.result : {}; const scheduledFor = details.scheduled_for || details.run_at || details.triggered_at || entry.scheduled_for || resultDetails.scheduled_for || resultDetails.run_at || resultDetails.triggered_at || entry.timestamp || "-"; const timestampRaw = String(scheduledFor);
             const modelRaw = String(entry.model_used || entry.model || tr("publish.logs.modelUnknown", "inconnu"));
+            const username = String(entry.username || "").trim() || tr("publish.logs.userUnknown", "Non enregistré");
+            const sessionId = String(entry.session_id || "-");
             const questionText = String(entry.question || "").trim();
             const responseText = String(entry.response || "").trim();
             const comments = Array.isArray(entry.comments)
                 ? entry.comments
-                    .map((item) => (item && typeof item.comment === "string" ? item.comment.trim() : ""))
-                    .filter(Boolean)
+                    .filter((item) => item && typeof item.comment === "string" && item.comment.trim())
                 : [];
             const likeValue = entry.likes && typeof entry.likes.like === "boolean" ? entry.likes.like : null;
 
@@ -2485,19 +2665,19 @@
             const questionHtml = questionText ? escapeHtml(questionText) : escapeHtml(tr("publish.logs.questionMissing", "Question non disponible."));
             const responseFullText = responseText || tr("publish.logs.responseMissing", "Reponse non disponible.");
             const responseFullHtml = renderLogMarkdown(responseFullText);
-            const commentsHtml = comments.map((commentText) => {
-                return `
+            const commentsHtml = comments.map((item) => `
                     <div class="publish-log-block">
                         <p class="publish-log-label">${escapeHtml(tr("messages.comment", "Commentaire"))}</p>
-                        <div class="publish-log-response markdown">${renderLogMarkdown(commentText)}</div>
+                        <div class="publish-log-response markdown">${renderLogMarkdown(item.comment.trim())}</div>
                     </div>
-                `;
-            }).join("");
+                `).join("");
 
             return `
                 <article class="publish-log-item">
                     <div class="publish-log-meta">
                         <span><strong>${escapeHtml(tr("publish.logs.dateLabel", "Date"))}:</strong> ${escapeHtml(formatDate(timestampRaw))}</span>
+                        <span><strong>${escapeHtml(tr("publish.logs.userLabel", "Utilisateur"))}:</strong> ${escapeHtml(username)}</span>
+                        <span><strong>${escapeHtml(tr("publish.logs.sessionIdLabel", "ID de session"))}:</strong> ${escapeHtml(sessionId)}</span>
                         <span><strong>${escapeHtml(tr("publish.logs.modelLabel", "Modèle"))}:</strong> ${escapeHtml(modelRaw)}</span>
                         <span><strong>${escapeHtml(tr("publish.logs.voteLabel", "Vote"))}:</strong> ${escapeHtml(likeLabel)}</span>
                     </div>
@@ -2896,7 +3076,7 @@
     }
 
     function scheduleWorkflowEventsReconnect() {
-        if (!USE_WORKFLOW_EVENTS || workflowEventsReconnectTimer !== null) {
+        if (!USE_WORKFLOW_EVENTS || !confirmedAdminToken || confirmedAdminToken !== getToken() || workflowEventsReconnectTimer !== null) {
             return;
         }
         workflowEventsReconnectTimer = window.setTimeout(() => {
@@ -3214,17 +3394,14 @@
     }
 
     async function startWorkflowEventsStream() {
-        if (!USE_WORKFLOW_EVENTS || workflowEventsAbortController) {
-            return;
-        }
-        if (!getToken()) {
-            scheduleWorkflowEventsReconnect();
+        if (!USE_WORKFLOW_EVENTS || !confirmedAdminToken || confirmedAdminToken !== getToken() || workflowEventsAbortController || workflowEventsReconnectTimer !== null) {
             return;
         }
 
         const controller = new AbortController();
         workflowEventsAbortController = controller;
         workflowEventsBuffer = "";
+        let reconnect = true;
 
         try {
             const response = await fetch(`${BACKEND_URL}/api/workflow/events`, {
@@ -3237,6 +3414,11 @@
                 signal: controller.signal,
             });
 
+            if (response.status === 401 || response.status === 403) {
+                reconnect = false;
+                console.error(`Workflow events authorization failed (${response.status}).`);
+                return;
+            }
             if (!response.ok || !response.body) {
                 throw new Error(response.statusText || "Workflow events stream failed.");
             }
@@ -3264,7 +3446,7 @@
             if (workflowEventsAbortController === controller) {
                 workflowEventsAbortController = null;
             }
-            if (!controller.signal.aborted) {
+            if (reconnect && !controller.signal.aborted) {
                 scheduleWorkflowEventsReconnect();
             }
         }
@@ -4026,6 +4208,8 @@
     // Purpose: Initializes module behavior and wires startup dependencies.
     // Inputs/Outputs: Uses the function parameters and returns the value expected by its callers.
     function init() {
+        currentUserRole = getStoredUserRole();
+        applyCollaboratorRestrictions();
         ensurePublishSectionMounted();
         ensurePublishRefreshControl();
         initIndexingCancelButton();
@@ -4056,12 +4240,6 @@
             });
         }
         ensurePublishDefaults();
-        restorePublishUiFromServer();
-        loadFiles();
-        resumeIndexingIfRunning();
-        startWorkflowEventsStream().catch(() => {
-            // Ignore transient startup failures.
-        });
         window.addEventListener("beforeunload", stopWorkflowEventsStream);
     }
 

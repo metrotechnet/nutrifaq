@@ -11,7 +11,7 @@ from pathlib import Path
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from api.services.entra_auth_service import require_admin, require_collaborator
+from api.services.entra_auth_service import require_admin
 from api.schemas.models import BlobContainerCopyRequest
 from api.services.query_chromadb import get_debug_local_kb_root_folder
 
@@ -187,7 +187,7 @@ def list_files(
     prefix: str | None = Query(default=None, description="Optional blob prefix filter."),
     container: str | None = Query(default=None, description="Optional blob container name override."),
     root_folder: str | None = Query(default=None, description="Optional blob root folder override."),
-    _: object = Depends(require_collaborator),
+    _: object = Depends(require_admin),
 ):
     """List files from the local debug KB working directory."""
     resolved_root = (root_folder or get_debug_local_kb_root_folder()).strip("/")
@@ -207,7 +207,7 @@ def list_files(
 def download_file(
     blob_name: str,
     container: str | None = Query(default=None, description="Optional blob container name override."),
-    _: object = Depends(require_collaborator),
+    _: object = Depends(require_admin),
 ):
     """Download a file from the local debug KB working directory."""
     try:
@@ -228,7 +228,7 @@ def download_file(
 def download_files_zip(
     file_names: list[str] = Body(..., embed=False),
     container: str | None = Query(default=None, description="Optional blob container name override."),
-    _: object = Depends(require_collaborator),
+    _: object = Depends(require_admin),
 ):
     """Download several selected files as a zip archive."""
     if not file_names:

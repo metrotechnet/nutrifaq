@@ -713,7 +713,10 @@
     font-size: 0.82rem;
 }
 
-.publish-reset-logs-btn:disabled {
+.publish-reset-logs-btn:disabled,
+#publish-export-json-logs:disabled {
+    background: #d9efea;
+    color: #12453f;
     opacity: 0.5;
     cursor: not-allowed;
 }

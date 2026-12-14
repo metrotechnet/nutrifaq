@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pathlib import Path
 
 from api.services.entra_auth_service import EntraUser, require_admin, require_collaborator
-from api.services.logging import add_comment_to_question, add_like_to_question, _download_log_from_gcs, reset_question_log
+from api.services.logging import add_comment_to_question, add_like_to_question, get_question_log_with_comments, reset_question_log
 from api.services.log_viewer_service import clear_log_file, get_log_metadata, read_log_text, resolve_log_path
 
 router = APIRouter()
@@ -21,7 +21,8 @@ LOG_REPORT_TEMPLATE_PATH = PROJECT_ROOT / "templates" / "log_report.html"
 @router.post("/api/add_comment")
 def add_comment_api(
     question_id: str = Body(...),
-    comment: str = Body(...)
+    comment: str = Body(...),
+    user: EntraUser = Depends(require_collaborator),
 ):
     """
     Add a user comment to a specific question in the log.
@@ -33,7 +34,7 @@ def add_comment_api(
     Returns:
         dict: Status and message indicating success or error.
     """
-    success = add_comment_to_question(question_id, comment)
+    success = add_comment_to_question(question_id, comment, user.username)
     if success:
         return {"status": "success", "message": "Comment added"}
     else:
@@ -41,8 +42,8 @@ def add_comment_api(
 
 
 @router.post("/api/reset_question_log")
-def reset_question_log_api(user: EntraUser = Depends(require_collaborator)):
-    """Reset the question log for the current logged-in user session."""
+def reset_question_log_api(user: EntraUser = Depends(require_admin)):
+    """Reset the question log as an administrator."""
     del user
     return {"status": "success", "entries": reset_question_log()}
 
@@ -67,25 +68,13 @@ def like_answer(
 
 
 @router.get("/api/download_log")
-
-@router.get("/api/download_log")
 def download_question_log(_: EntraUser = Depends(require_admin), key: str = Query(None)):
-    """
-    Download the full questions log as a JSON file (admin access).
-
-    Args:
-        key (str): Admin key for authorization.
-
-    Returns:
-        FileResponse or dict: The log file or error message.
-    """
-    data = _download_log_from_gcs()
-    if not data:
-        return {"status": "error", "message": "Log file not found"}
+    """Download all session history records as one JSON array (admin access)."""
+    data = get_question_log_with_comments()
     return JSONResponse(
         content=data,
         media_type="application/json",
-        headers={"Content-Disposition": "attachment; filename=question_log.json"}
+        headers={"Content-Disposition": "attachment; filename=question_logs.json"}
     )
 
 

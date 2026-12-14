@@ -190,12 +190,20 @@
         sidebarUserEmailEl.title = displayEmail;
     }
 
-    function setManageUsersVisibility(role) {
-        if (!sidebarManageUsersLink) {
+    function setAdminLinksVisibility(role, token = "") {
+        if (token && token !== localStorage.getItem(TOKEN_KEY)) {
             return;
         }
         const isAdmin = String(role || "").trim().toLowerCase() === "admin";
-        sidebarManageUsersLink.hidden = !isAdmin;
+        if (sidebarManageUsersLink) {
+            sidebarManageUsersLink.hidden = !isAdmin;
+        }
+        if (logViewerLink) {
+            logViewerLink.hidden = !isAdmin;
+        }
+        window.dispatchEvent(new CustomEvent("nutrifaq:user-role-updated", {
+            detail: { role: String(role || "").trim().toLowerCase(), token }
+        }));
     }
 
     // Purpose: Fetches and prepares data needed by the UI flow that calls this function.
@@ -471,10 +479,13 @@
         }
         try {
             const me = await fetchMe(token);
+            if (token !== localStorage.getItem(TOKEN_KEY)) {
+                return;
+            }
             localStorage.setItem(USER_PROFILE_KEY, JSON.stringify(me));
             const bestEmail = (me && (me.username || me.email || me.display_name)) || "";
             setSidebarUserEmail(bestEmail);
-            setManageUsersVisibility(me && me.role);
+            setAdminLinksVisibility(me && me.role, token);
         } catch (_) {
             // Ignore hydration failures and keep token/profile fallback.
         }
@@ -550,13 +561,13 @@
 
         try {
             const me = await fetchMe(accessToken);
-            setManageUsersVisibility(me && me.role);
+            setAdminLinksVisibility(me && me.role, accessToken);
             const usersData = (me && String(me.role || "").toLowerCase() === "admin")
                 ? await fetchUsers(accessToken).catch((error) => ({ error: error.message }))
                 : { status: "skipped", detail: tr("azureAuth.usersAdminOnly", "Users endpoint is restricted to admins.") };
             prettyPrint(meResponseEl, { me, users: usersData });
         } catch (apiError) {
-            setManageUsersVisibility("");
+            setAdminLinksVisibility("", accessToken);
             prettyPrint(meResponseEl, { error: apiError.message });
         }
 
@@ -587,13 +598,13 @@
 
         try {
             const me = await fetchMe(accessToken);
-            setManageUsersVisibility(me && me.role);
+            setAdminLinksVisibility(me && me.role, accessToken);
             const usersData = (me && String(me.role || "").toLowerCase() === "admin")
                 ? await fetchUsers(accessToken).catch((error) => ({ error: error.message }))
                 : { status: "skipped", detail: tr("azureAuth.usersAdminOnly", "Users endpoint is restricted to admins.") };
             prettyPrint(meResponseEl, { me, users: usersData });
         } catch (apiError) {
-            setManageUsersVisibility("");
+            setAdminLinksVisibility("", accessToken);
             prettyPrint(meResponseEl, { error: apiError.message });
         }
 
@@ -610,7 +621,7 @@
         prettyPrint(tokenClaimsEl, "-");
         prettyPrint(meResponseEl, "-");
         setSidebarUserEmail("");
-        setManageUsersVisibility("");
+        setAdminLinksVisibility("");
 
         setStatus(tr("azureAuth.statusDisconnected", "Signed out."), false);
         redirectToLogin();
@@ -623,7 +634,7 @@
 
         // Always hydrate the sidebar from local token claims when available.
         setSidebarUserEmail("");
-        setManageUsersVisibility("");
+        setAdminLinksVisibility("");
         await hydrateSidebarUserFromApi();
 
         let msalApp;

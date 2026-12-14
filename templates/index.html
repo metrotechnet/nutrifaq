@@ -159,7 +159,7 @@
                             </svg>
                             <span data-i18n="sidebar.validate">Publier</span>
                         </a>
-                        <div class="language-selector-container">
+                        <div class="language-selector-container" id="model-selector-container">
                             <label for="model-selector" data-i18n="sidebar.model">Modèle IA</label>
                             <select id="model-selector" class="language-selector">
                                 <option value="">Chargement des modèles...</option>
@@ -212,7 +212,7 @@
                             </svg>
                             <span data-i18n="sidebar.legal">Avertissements</span>
                         </a>
-            <a href="#" class="sidebar-link sidebar-footer-link" id="log-viewer-link">
+            <a href="#" class="sidebar-link sidebar-footer-link" id="log-viewer-link" hidden>
                 <svg class="icon" viewBox="0 0 24 24" fill="currentColor">
                     <path d="M5 3h10l6 6v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm8 1.5V9h5.5L13 4.5zM7 13h10v2H7v-2zm0 4h7v2H7v-2z"/>
                 </svg>
@@ -374,7 +374,12 @@
                                     <div class="empty-state" id="empty-state">
                                         <img src="/static/logos/logo-imx.png" alt="IMX Multi-Agent" data-i18n-alt="intro.profileAlt" data-i18n-src="intro.profileImage" class="profile-photo">
                                         <h2 data-i18n="intro.title">Bienvenue sur IMX Multi-Agent</h2>
-                                        <p data-i18n="intro.description"></p>
+                                        <ol class="validation-instructions">
+                                            <li data-i18n="intro.validationStep1">Posez vos questions sur la nutrition.</li>
+                                            <li data-i18n="intro.validationStep2">Vérifiez que la réponse est correcte.</li>
+                                            <li data-i18n="intro.validationStep3">Cliquez sur le lien de référence, s'il est disponible, et vérifiez que les informations s'y trouvent.</li>
+                                            <li data-i18n="intro.validationStep4">Si vous remarquez des erreurs factuelles, cliquez sur l'icône de note (presse-papiers) et indiquez les erreurs.</li>
+                                        </ol>
                                         <p><strong data-i18n="intro.disclaimer"></strong></p>
                                     </div>
                                 </div>
@@ -504,7 +509,8 @@
                                 <div class="publish-logs-actions">
                                     <button id="publish-refresh-logs" class="dm-btn secondary publish-refresh-logs-btn" type="button" data-i18n="publish.logs.refresh">Refresh</button>
                                     <button id="publish-reset-logs" class="dm-btn secondary publish-reset-logs-btn" type="button" data-i18n="publish.logs.reset">Reinit</button>
-                                    <button id="publish-export-logs" class="dm-btn primary publish-export-logs-btn" type="button" data-i18n="publish.logs.export">Export</button>
+                                    <button id="publish-export-logs" class="dm-btn primary publish-export-logs-btn" type="button" data-i18n="publish.logs.export">Export PDF</button>
+                                    <button id="publish-export-json-logs" class="dm-btn primary publish-export-logs-btn" type="button" data-i18n="publish.logs.exportJson">Export JSON</button>
                                 </div>
                             </div>
                             <div id="publish-logs-tabs" class="publish-logs-tabs">

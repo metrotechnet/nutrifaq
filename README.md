@@ -114,6 +114,10 @@ uvicorn app:app --host 0.0.0.0 --port 8080 --reload
 
 - Rate limiting is configured in `app.py` and defaults to `30 per day` and `10 per hour` by IP.
 - The app is expected to run locally on port `8080`.
+- Validation history is stored exclusively in `logs/question_logs/<session-hash>.json`, relative to the project root locally or under the configured Azure/GCS prefix. Each file maps question IDs to complete records: question, answer, model, timestamp, authenticated username, session ID, votes, and comments. Comment authors are authenticated collaborators or administrators. Records without a session ID use a separate per-question file.
+- Existing `question_comments/` and `question_logs/` files in the debug knowledge base and `question_log.json` data migrate automatically on the next history read or write. Old files are removed only after successful migration; new operations never create them. Clearing history deletes session JSON files from the current and legacy locations and any obsolete shared log, including configured cloud storage and local cached files. The application log is not affected.
+- New validation conversations record the authenticated username and conversation session ID, displayed in activity history. Older entries without a username display "Not recorded"; missing session IDs display `-`. Comment authors remain stored but are not displayed below comments.
+- In activity history, **Export PDF** downloads the currently displayed tab. **Export JSON**, enabled only on the Conversations tab, fetches all saved conversation records across session files and downloads one `question_logs.json` array. It includes questions, answers, usernames, session IDs, models, timestamps, votes, and comments; publication and application logs are excluded. Export requires administrator access and does not change saved history.
 
 ## Run locally
 

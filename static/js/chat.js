@@ -828,7 +828,7 @@ function setupMessageActions(messageDiv, contentDiv) {
             try {
                 const response = await fetch(`${BACKEND_URL}/api/add_comment`, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: buildApiHeaders(),
                     body: JSON.stringify({
                         question_id: questionId,
                         comment: trimmedComment,

@@ -195,9 +195,11 @@ header {
     grid-template-rows: minmax(0, 1fr) auto;
     gap: 1rem;
     overflow: hidden;
-    width: 100%;
+    width: 70%;
+    justify-self: center;
     margin: 0;
 }
+
 
 #chat-container > .chat-main-layout,
 #chat-container > .download-manager-content,
@@ -284,6 +286,19 @@ header {
 
 .main-pane.suggested-panel-collapsed #chat-section {
     grid-template-columns: minmax(0, 1fr) 0;
+}
+
+.main-pane.collaborator-mode #chat-section {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.main-pane.collaborator-mode #instructions-link,
+.main-pane.collaborator-mode #download-link,
+.main-pane.collaborator-mode #validate-link,
+.main-pane.collaborator-mode #model-selector-container,
+.main-pane.collaborator-mode #suggested-questions-panel,
+.main-pane.collaborator-mode #toggle-suggested-panel-btn {
+    display: none !important;
 }
 
 .main-pane.suggested-panel-collapsed .suggested-questions-panel {

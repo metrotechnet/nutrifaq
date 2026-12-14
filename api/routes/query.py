@@ -1,7 +1,7 @@
 """
 Query Routes - Main query endpoint for streaming responses
 """
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse, JSONResponse
 from datetime import datetime
 import json
@@ -10,7 +10,8 @@ from slowapi import Limiter
 from slowapi.util import get_remote_address
 
 from api.schemas.models import QueryRequest
-from api.services.entra_auth_service import require_admin, require_client
+from api.services.entra_auth_service import EntraUser, require_client, require_collaborator
+from api.services.user_management_service import ROLE_ADMIN
 from api.services.sessions import get_or_create_session, is_session_rate_limited
 from api.services.logging import save_question_response, contains_medical_disclaimer
 from api.services.generated_questions_loader import load_generated_questions
@@ -108,6 +109,7 @@ def _query_agent_response(
     *,
     debug_mode: bool = False,
     chroma_db_path: str | None = None,
+    username: str | None = None,
 ):
     """Shared streaming response builder for /query and /query_debug."""
     # Rate-limit enforcement disabled temporarily.
@@ -185,7 +187,11 @@ def _query_agent_response(
             # Save question and response to log (including refused ones)
             # Only save in debug mode
             if debug_mode:
-                save_question_response(question_id, query_request.question, assistant_response, model_used=selected_model)
+                save_question_response(
+                    question_id, query_request.question, assistant_response,
+                    model_used=selected_model, session_id=session_id,
+                    username=username,
+                )
 
             # Check if response contains medical disclaimer (don't show links)
             has_medical_disclaimer = contains_medical_disclaimer(assistant_response)
@@ -232,11 +238,21 @@ def _query_agent_response(
     )
 
 
-@router.post("/query_debug", dependencies=[Depends(require_admin)])
+@router.post("/query_debug")
 # @limiter.limit("10/hour")
-async def query_agent_debug(request: Request, query_request: QueryRequest, chroma_db_path: str | None = None):
-    """Admin-only debug query endpoint using the debug knowledge-base root."""
-    return _query_agent_response(request, query_request, debug_mode=True, chroma_db_path=chroma_db_path)
+async def query_agent_debug(
+    request: Request,
+    query_request: QueryRequest,
+    chroma_db_path: str | None = None,
+    user: EntraUser = Depends(require_collaborator),
+):
+    """Query the debug knowledge base as an administrator or collaborator."""
+    if chroma_db_path and user.role != ROLE_ADMIN:
+        raise HTTPException(status_code=403, detail="Only administrators can select a database path.")
+    return _query_agent_response(
+        request, query_request, debug_mode=True, chroma_db_path=chroma_db_path,
+        username=user.username,
+    )
 
 
 @router.get("/api/generated-questions", dependencies=[Depends(require_client)])
