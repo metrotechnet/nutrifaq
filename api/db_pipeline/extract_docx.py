@@ -15,6 +15,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from api.services.logging import configure_logging  # noqa: E402
 from api.services.indexation_service import _raise_if_cancel_requested, _write_progress_snapshot  # noqa: E402
+from api.db_pipeline.url_filter import load_url_filters, matches_url_filter, parse_markdown_metadata  # noqa: E402
 
 configure_logging()
 
@@ -101,6 +102,7 @@ def extract_all_documents(folder_path, output_folder=None):
 
     if output_folder is None:
         output_folder = str(folder_path.parent / "transcripts")
+    filters = load_url_filters()
     os.makedirs(output_folder, exist_ok=True)
 
     output_dir = Path(output_folder)
@@ -115,7 +117,10 @@ def extract_all_documents(folder_path, output_folder=None):
             continue
         lower_name = filename.lower()
         if lower_name.endswith(SUPPORTED_SUFFIXES):
-            supported_files.append(Path(folder_path) / filename)
+            file_path = Path(folder_path) / filename
+            metadata, _ = parse_markdown_metadata(extract_text_from_markdown(file_path))
+            if matches_url_filter(metadata, filters):
+                supported_files.append(file_path)
 
     supported_files = _filter_new_files(folder_path, supported_files, "extract_docx") if _new_file_only_enabled() else supported_files
     total_files = len(supported_files)

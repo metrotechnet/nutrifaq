@@ -112,6 +112,7 @@ uvicorn app:app --host 0.0.0.0 --port 8080 --reload
 
 ## Notes
 
+- The indexing pipeline only processes Markdown documents whose front-matter `url` (or `source_url`) contains an entry from `api/db_pipeline/url_filters.json`. Edit `include_url_substrings` to change the case-sensitive allowlist; documents without a matching URL are excluded, including from embeddings. Existing indexes must be rebuilt to apply changes. A rebuild with no matching relevant documents fails rather than publishing an old index.
 - Rate limiting is configured in `app.py` and defaults to `30 per day` and `10 per hour` by IP.
 - The app is expected to run locally on port `8080`.
 - Validation history is stored exclusively in `logs/question_logs/<session-hash>.json`, relative to the project root locally or under the configured Azure/GCS prefix. Each file maps question IDs to complete records: question, answer, model, timestamp, authenticated username, session ID, votes, and comments. Comment authors are authenticated collaborators or administrators. Records without a session ID use a separate per-question file.

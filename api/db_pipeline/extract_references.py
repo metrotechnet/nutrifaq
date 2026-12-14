@@ -31,6 +31,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from api.services.logging import configure_logging  # noqa: E402
 from api.services.indexation_service import _raise_if_cancel_requested, _write_progress_snapshot  # noqa: E402
+from api.db_pipeline.url_filter import load_url_filters, matches_url_filter, parse_markdown_metadata  # noqa: E402
 
 configure_logging()
 
@@ -103,30 +104,6 @@ def extract_pmids(text):
             seen.add(pmid)
             unique.append(pmid)
     return unique
-
-
-def parse_markdown_metadata(text):
-    """Extract frontmatter or leading heading metadata from Markdown."""
-    metadata = {}
-
-    front_matter = re.match(r"^---\s*\n(.*?)\n---\s*\n?", text, re.DOTALL)
-    if front_matter:
-        section = front_matter.group(1)
-        for line in section.splitlines():
-            if not line.strip() or ":" not in line:
-                continue
-            key, value = line.split(":", 1)
-            key = key.strip().lower().replace("-", "_")
-            value = value.strip().strip('"\'')
-            if key and value:
-                metadata[key] = value
-        text = text[front_matter.end():]
-
-    title_match = re.search(r"^\s*#\s+(.+?)\s*$", text, re.MULTILINE)
-    if title_match and "title" not in metadata:
-        metadata["title"] = title_match.group(1).strip()
-
-    return metadata, text
 
 
 def extract_markdown_references(text):
@@ -403,6 +380,11 @@ def process_documents(documents_dir: Path):
         f for f in documents_dir.iterdir()
         if f.suffix.lower() in SUPPORTED_SUFFIXES and not f.name.startswith("~$")
     )
+    filters = load_url_filters()
+    files = [
+        f for f in files
+        if matches_url_filter(parse_markdown_metadata(read_markdown(f))[0], filters)
+    ]
     if _new_file_only_enabled():
         files = _filter_new_files(documents_dir.parent, files)
     total_files = len(files)

@@ -53,6 +53,7 @@ load_dotenv(REPO_ROOT / ".env", override=False)
 from api.services.logging import configure_logging  # noqa: E402
 from api.services.llm_service import create_chat_completion_text, get_gateway_client  # noqa: E402
 from api.services.indexation_service import _raise_if_cancel_requested, _write_progress_snapshot  # noqa: E402
+from api.db_pipeline.url_filter import filter_documents, load_url_filters  # noqa: E402
 
 configure_logging()
 
@@ -141,7 +142,7 @@ def review_document_text(kb_dir: Path, llm_model: str | None = None):
     """Review extracted documents and keep only nutrition content for embedding."""
     logger.info("Reviewing extracted document text for relevance...")
 
-    docs = _load_reference_documents(kb_dir)
+    docs = filter_documents(_load_reference_documents(kb_dir), load_url_filters())
     if _new_file_only_enabled():
         state = _load_pipeline_state(kb_dir)
         allowed = set(state.get("extract_references", {}).keys())

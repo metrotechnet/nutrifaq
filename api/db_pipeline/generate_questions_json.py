@@ -26,6 +26,7 @@ load_dotenv(REPO_ROOT / ".env", override=False)
 from api.services.logging import configure_logging  # noqa: E402
 from api.services.llm_service import create_chat_completion_text, get_gateway_client  # noqa: E402
 from api.services.indexation_service import _raise_if_cancel_requested, _write_progress_snapshot  # noqa: E402
+from api.db_pipeline.url_filter import filter_documents, load_url_filters  # noqa: E402
 
 configure_logging()
 
@@ -275,6 +276,9 @@ def generate_questions_json(kb_root: Path, question_count: int = 3, llm_model: s
     documents = payload.get("documents", []) if isinstance(payload, dict) else []
     if not isinstance(documents, list) or not documents:
         raise RuntimeError("No documents found in reviewed_documents.json")
+    documents = filter_documents(documents, load_url_filters())
+    if not documents:
+        raise RuntimeError("No documents match the URL filter in reviewed_documents.json")
     if _new_file_only_enabled():
         state = _load_pipeline_state(kb_root)
         allowed = set(state.get("review_document_text", {}).keys())

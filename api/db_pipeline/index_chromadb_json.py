@@ -34,6 +34,7 @@ from api.services.logging import configure_logging  # noqa: E402
 from api.services.llm_service import create_embeddings  # noqa: E402
 from api.services.indexation_service import _raise_if_cancel_requested, _write_progress_snapshot  # noqa: E402
 from api.services.query_chromadb import release_local_chroma_handles  # noqa: E402
+from api.db_pipeline.url_filter import filter_documents, load_url_filters  # noqa: E402
 
 configure_logging()
 
@@ -239,10 +240,9 @@ def index_chromadb_json(kb_path):
         logger.error("Ensure the input JSON file contains valid content before indexing.")
         return
 
-    source_documents = data.get("documents", [])
+    source_documents = filter_documents(data.get("documents", []), load_url_filters())
     if not source_documents:
-        logger.warning("No documents found in JSON file")
-        return
+        raise RuntimeError(f"No documents match the URL filter in {json_file}; refusing to reuse an existing index.")
 
     documents = source_documents
     if json_file.name == "reviewed_documents.json":
@@ -274,8 +274,7 @@ def index_chromadb_json(kb_path):
         documents = normalized_documents
 
     if not documents:
-        logger.warning("No relevant reviewed documents found in %s", json_file)
-        return
+        raise RuntimeError(f"No relevant reviewed documents match the URL filter in {json_file}; refusing to reuse an existing index.")
 
     # Always start from a clean local ChromaDB folder before indexing.
     _reset_chroma_directory(kb_path)

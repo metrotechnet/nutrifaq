@@ -1,0 +1,8 @@
+{
+  "include_url_substrings": [
+    "/nutrition/",
+    "/sante/",
+    "/tendances/",
+    "/foire-aux-questions"
+  ]
+}
