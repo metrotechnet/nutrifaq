@@ -91,6 +91,113 @@ function createApp({ storedRole = "", status = 200, closeStream = false, serverR
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 const workflowCalls = (app) => app.calls.filter((call) => call.url.endsWith("/api/workflow/events"));
 
+function createLogsTabApp() {
+    const requests = [];
+    const makeTab = () => {
+        const tab = {
+            dataset: {}, disabled: false, classList: { toggle() {} },
+            setAttribute: (name, value) => { tab[name] = value; },
+            addEventListener: (name, callback) => { tab.click = callback; },
+        };
+        return tab;
+    };
+    const questions = makeTab();
+    const publications = makeTab();
+    const refreshButton = makeTab();
+    const overlay = { hidden: true };
+    const list = { innerHTML: "" };
+    const section = {
+        querySelector: (selector) => ({
+            "#publish-logs-tab-questions": questions,
+            "#publish-logs-tab-publish": publications,
+        })[selector] || null,
+    };
+    const window = {};
+    vm.runInNewContext(source.replace(
+        'document.addEventListener("DOMContentLoaded", init);',
+        "bindPublishLogsTabButtons(); bindPublishRefreshButton(); window.loadFiles = loadFiles;"
+    ), {
+        window,
+        document: {
+            getElementById: (id) => ({
+                "publish-section": section,
+                "publish-logs-list": list,
+                "publish-refresh-logs": refreshButton,
+                "indexing-action-loading-overlay": overlay,
+            })[id] || null,
+        },
+        localStorage: { getItem: () => "token-1" },
+        URLSearchParams,
+        fetch: (url) => new Promise((resolve) => {
+            requests.push({
+                url,
+                finish: (ok) => resolve({
+                    ok,
+                    json: async () => ok ? [] : { detail: "Loading failed" },
+                }),
+            });
+        }),
+    });
+    return {
+        questions, publications, refreshButton, overlay, list, requests,
+        refresh: () => refreshButton.click(), loadFiles: window.loadFiles,
+    };
+}
+
+for (const success of [true, false]) {
+    test(`both log tabs are locked during loading and recover after ${success ? "success" : "failure"}`, async () => {
+        const app = createLogsTabApp();
+        const initialLoad = app.refresh();
+        assert.equal(app.overlay.hidden, false);
+        assert.equal(app.requests[0].url, "/api/publish/log");
+        assert.equal(app.questions.disabled, true);
+        assert.equal(app.publications.disabled, true);
+        assert.equal(app.refreshButton.disabled, true);
+        assert.equal(app.refreshButton["aria-disabled"], "true");
+        await app.questions.click();
+        await app.refresh();
+        assert.equal(app.requests.length, 1);
+        assert.equal(app.publications["aria-selected"], "true");
+        app.requests[0].finish(success);
+        await initialLoad;
+        assert.equal(app.overlay.hidden, true);
+        assert.equal(app.questions.disabled, false);
+        assert.equal(app.publications.disabled, false);
+        assert.equal(app.refreshButton.disabled, false);
+
+        const questionsLoad = app.questions.click();
+        assert.equal(app.overlay.hidden, false);
+        assert.equal(app.requests[1].url, "/api/download_log");
+        assert.equal(app.questions["aria-disabled"], "true");
+        assert.equal(app.publications["aria-disabled"], "true");
+        assert.equal(app.refreshButton.disabled, true);
+        await app.publications.click();
+        assert.equal(app.requests.length, 2);
+        assert.equal(app.questions["aria-selected"], "true");
+        app.requests[1].finish(success);
+        await questionsLoad;
+        assert.equal(app.overlay.hidden, true);
+        assert.equal(app.questions.disabled, false);
+        assert.equal(app.publications.disabled, false);
+        assert.equal(app.refreshButton.disabled, false);
+        if (!success) assert.match(app.list.innerHTML, /Loading failed/);
+    });
+
+    test(`full-page spinner waits for overlapping file and history loads after ${success ? "success" : "failure"}`, async () => {
+        const app = createLogsTabApp();
+        const filesLoad = app.loadFiles();
+        assert.match(app.requests[0].url, /\/api\/blob\/files\?/);
+        assert.equal(app.overlay.hidden, false);
+        const historyLoad = app.refresh();
+        app.requests[0].finish(success);
+        await filesLoad;
+        assert.equal(app.overlay.hidden, false);
+        app.requests[1].finish(success);
+        await historyLoad;
+        assert.equal(app.overlay.hidden, true);
+    });
+}
+
 function createJsonExportApp(payload, responseStatus = 200) {
     let onClick;
     let generatedBlob;

@@ -9,6 +9,7 @@
     const LOGS_TAB_PUBLISH = "publish";
     const USER_PROFILE_KEY = "nutrifaq_user_profile";
     let activePublishLogsTab = LOGS_TAB_PUBLISH;
+    let isLogsLoading = false;
     let isJsonExportInFlight = false;
     let currentUserRole = "";
     let confirmedAdminToken = "";
@@ -402,7 +403,7 @@
             tabs.id = "publish-logs-tabs";
             tabs.className = "publish-logs-tabs";
             tabs.innerHTML = `
-                <button id="publish-logs-tab-questions" class="publish-logs-tab" type="button" data-tab="${LOGS_TAB_QUESTIONS}">${escapeHtml(tr("publish.logs.tabs.questions", "Conversations"))}</button>
+                <button id="publish-logs-tab-questions" class="publish-logs-tab" type="button" data-tab="${LOGS_TAB_QUESTIONS}">${escapeHtml(tr("publish.logs.tabs.questions", "Questions"))}</button>
                 <button id="publish-logs-tab-publish" class="publish-logs-tab" type="button" data-tab="${LOGS_TAB_PUBLISH}">${escapeHtml(tr("publish.logs.tabs.publish", "Publications"))}</button>
             `;
             logsHeader.insertAdjacentElement("afterend", tabs);
@@ -416,6 +417,10 @@
     // Inputs/Outputs: Uses the function parameters and returns the value expected by its callers.
     function updateLogsActionsVisibility() {
         const isQuestionsTab = activePublishLogsTab === LOGS_TAB_QUESTIONS;
+        if (els.publishRefreshLogs) {
+            els.publishRefreshLogs.disabled = isLogsLoading;
+            els.publishRefreshLogs.setAttribute("aria-disabled", String(isLogsLoading));
+        }
         if (els.publishResetLogs) {
             els.publishResetLogs.style.display = "inline-flex";
             els.publishResetLogs.disabled = !isQuestionsTab;
@@ -431,6 +436,7 @@
     // Purpose: Keeps frontend state synchronized with server or shared UI state.
     // Inputs/Outputs: Uses the function parameters and returns the value expected by its callers.
     function syncPublishLogsTabButtons() {
+        updateLogsActionsVisibility();
         if (!els.publishSection) {
             return;
         }
@@ -446,11 +452,19 @@
             publishTab.classList.toggle("active", !isQuestions);
             publishTab.setAttribute("aria-selected", String(!isQuestions));
         }
+        [questionTab, publishTab].forEach((tab) => {
+            if (tab) {
+                tab.disabled = isLogsLoading;
+                tab.setAttribute("aria-disabled", String(isLogsLoading));
+            }
+        });
 
-        updateLogsActionsVisibility();
     }
 
     async function setActivePublishLogsTab(tabKey) {
+        if (isLogsLoading) {
+            return;
+        }
         activePublishLogsTab = tabKey === LOGS_TAB_PUBLISH ? LOGS_TAB_PUBLISH : LOGS_TAB_QUESTIONS;
         syncPublishLogsTabButtons();
         await loadActivePublishLogs();
@@ -535,7 +549,7 @@
 
         const questionTab = els.publishSection.querySelector("#publish-logs-tab-questions");
         if (questionTab) {
-            questionTab.textContent = tr("publish.logs.tabs.questions", "Conversations");
+            questionTab.textContent = tr("publish.logs.tabs.questions", "Questions");
         }
         const publishTab = els.publishSection.querySelector("#publish-logs-tab-publish");
         if (publishTab) {
@@ -1187,7 +1201,7 @@
                 throw new Error(payload.detail || payload.message || response.statusText || tr("publish.logs.questionsResetError", "Erreur lors de la reinitialisation du journal des questions: {error}", { error: response.statusText }));
             }
 
-            await loadQuestionLogs();
+            await loadActivePublishLogs();
             setPublishStatus(tr("publish.logs.questionsResetSuccess", "Le journal des questions a ete reinitialise."), false);
         } catch (error) {
             const message = error && error.message ? error.message : tr("publish.logs.questionsResetError", "Erreur lors de la reinitialisation du journal des questions: {error}", { error: "inconnu" });
@@ -1574,7 +1588,7 @@
                     </div>
                 </div>
                 <div id="publish-logs-tabs" class="publish-logs-tabs">
-                    <button id="publish-logs-tab-questions" class="publish-logs-tab" type="button" data-tab="${LOGS_TAB_QUESTIONS}">${escapeHtml(tr("publish.logs.tabs.questions", "Conversations"))}</button>
+                    <button id="publish-logs-tab-questions" class="publish-logs-tab" type="button" data-tab="${LOGS_TAB_QUESTIONS}">${escapeHtml(tr("publish.logs.tabs.questions", "Questions"))}</button>
                     <button id="publish-logs-tab-publish" class="publish-logs-tab" type="button" data-tab="${LOGS_TAB_PUBLISH}">${escapeHtml(tr("publish.logs.tabs.publish", "Publications"))}</button>
                 </div>
                 <div id="publish-logs-list" class="publish-logs-list">
@@ -2800,11 +2814,23 @@
     }
 
     async function loadActivePublishLogs() {
-        if (activePublishLogsTab === LOGS_TAB_PUBLISH) {
-            await loadPublishLogs();
+        if (isLogsLoading) {
             return;
         }
-        await loadQuestionLogs();
+        isLogsLoading = true;
+        syncPublishLogsTabButtons();
+        showIndexingActionLoading();
+        try {
+            if (activePublishLogsTab === LOGS_TAB_PUBLISH) {
+                await loadPublishLogs();
+            } else {
+                await loadQuestionLogs();
+            }
+        } finally {
+            hideIndexingActionLoading();
+            isLogsLoading = false;
+            syncPublishLogsTabButtons();
+        }
     }
 
     function stopPublishStatusPolling() {

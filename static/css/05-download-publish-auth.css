@@ -695,6 +695,11 @@
     color: #ffffff;
 }
 
+.publish-logs-tab:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
 .publish-refresh-logs-btn {
     padding: 0.62rem 0.9rem;
     font-size: 0.82rem;
@@ -714,6 +719,7 @@
 }
 
 .publish-reset-logs-btn:disabled,
+.publish-refresh-logs-btn:disabled,
 #publish-export-json-logs:disabled {
     background: #d9efea;
     color: #12453f;

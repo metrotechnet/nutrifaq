@@ -483,7 +483,7 @@
       "jsonExportInvalidData": "Invalid conversation history response.",
       "jsonExportFailedWithError": "JSON export failed: {error}",
       "tabs": {
-        "questions": "Conversations",
+        "questions": "Questions",
         "publish": "Publications"
       },
       "exportTitle": "Activity report",

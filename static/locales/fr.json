@@ -483,7 +483,7 @@
       "jsonExportInvalidData": "Réponse d'historique des conversations invalide.",
       "jsonExportFailedWithError": "Échec de l'export JSON : {error}",
       "tabs": {
-        "questions": "Conversations",
+        "questions": "Questions",
         "publish": "Publications"
       },
       "footerText": "IMX Technologie Copyright © 2026",
