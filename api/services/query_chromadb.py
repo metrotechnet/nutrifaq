@@ -64,9 +64,8 @@ def _follow_up_variants() -> list[str]:
     return [
         "Pour aller plus loin, consultez cette page :",
         "Pour aller plus loin, découvrez cette page :",
-        "Pour aller plus loin, je vous recommande cette page :",
-        "Pour aller plus loin, voici une page utile :",
         "Pour aller plus loin, explorez cette page :",
+        "Pour aller plus loin, cette page aborde le sujet :",
     ]
 
 
